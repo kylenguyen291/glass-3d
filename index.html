@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glasses try-on</title>
+<style>
+  :root { --ink:#16211f; --muted:#5d6b68; --line:#cfd8d5; --panel:#f3f6f5; --card:#fff; --stage:#0f1716; --accent:#0b6b5c; --warn:#8a4b00; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100dvh; display:grid; grid-template-columns:minmax(0,1fr) 340px; font:15px/1.45 "Avenir Next",Avenir,"Segoe UI",sans-serif; color:var(--ink); background:var(--panel); }
+  #stage { position:relative; background:var(--stage); overflow:hidden; min-height:0; }
+  #view { width:100%; height:100%; object-fit:contain; display:block; touch-action:none; }
+  #view.mirror { transform:scaleX(-1); }
+  #start { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; gap:14px; padding:24px; text-align:center; color:#e8efed; background:var(--stage); }
+  #start h1 { margin:0; font-size:32px; line-height:1.15; font-weight:600; text-wrap:balance; }
+  #start p { margin:0; max-width:42ch; color:#a9b8b4; }
+  #hint { position:absolute; left:50%; top:20px; transform:translateX(-50%); padding:8px 14px; border-radius:6px; background:#0f1716d9; color:#fff; width:max-content; max-width:90%; text-align:center; }
+  [hidden] { display:none !important; }
+  button, .file { font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:9px 14px; cursor:pointer; text-align:center; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #start button.primary { background:#e8efed; border-color:#e8efed; color:var(--ink); }
+  button:disabled { opacity:.55; cursor:default; }
+  button:focus-visible, input:focus-visible, .file:focus-within { outline:3px solid #4bb3a0; outline-offset:2px; }
+  .file input { position:absolute; opacity:0; width:1px; height:1px; }
+  .link { background:none; border:0; color:#cfe0dc; text-decoration:underline; padding:4px; font-weight:400; }
+  aside { overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:22px; border-left:1px solid var(--line); }
+  h2 { margin:0 0 10px; font-size:16px; font-weight:600; }
+  #frames { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+  #frames button { padding:10px 8px 7px; font-size:13px; font-weight:500; display:grid; gap:6px; min-width:0; }
+  #frames button[aria-pressed=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+  #frames canvas { width:100%; height:46px; object-fit:contain; }
+  #frames span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #add { display:block; border-style:dashed; border-color:#91a39e; }
+  #add small { display:block; font-weight:400; color:var(--muted); font-size:13px; }
+  body.drag #add { background:#dcebe7; border-color:var(--accent); }
+  #note { margin:10px 0 0; font-size:14px; color:var(--warn); }
+  label.row { display:grid; grid-template-columns:1fr auto; margin-bottom:12px; font-size:14px; }
+  label.row output { color:var(--muted); font-variant-numeric:tabular-nums; }
+  label.row input { grid-column:1/-1; width:100%; accent-color:var(--accent); margin:6px 0 0; }
+  #verdict { margin:0; font-weight:600; }
+  #detail { margin:4px 0 0; font-size:14px; color:var(--muted); }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  @media (max-width:760px) { body { grid-template-columns:1fr; grid-template-rows:56dvh 1fr; } aside { border-left:0; border-top:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view" aria-label="Your face with the selected glasses"></canvas>
+  <div id="start">
+    <h1>Try glasses on your own face</h1>
+    <p>Pick a pair off the table with your thumb and index finger, and lift it to your face. Your video stays in this browser.</p>
+    <button id="camera" class="primary" disabled>Loading face tracking…</button>
+    <button id="pickPhoto" class="link" disabled>Use a photo of my face instead</button>
+    <p id="error" role="alert" hidden></p>
+  </div>
+  <div id="hint" role="status" hidden></div>
+</main>
+<aside>
+  <section>
+    <h2>On the table</h2>
+    <div id="frames"></div>
+    <label class="file" id="add">Add glasses pictures<small>Drop or paste front views. Add a side view for real arms.</small><input id="glassesFile" type="file" accept="image/*" multiple></label>
+    <p id="note" role="status" hidden></p>
+  </section>
+  <section>
+    <h2>Fit</h2>
+    <p id="verdict">Waiting for your face</p>
+    <p id="detail">Look straight at the camera to be measured.</p>
+  </section>
+  <section>
+    <h2>Adjust: <span id="adjustName"></span></h2>
+    <label class="row">Frame width <output id="oWidth"></output><input id="width" type="range" min="110" max="165" step="1"></label>
+    <label class="row">Height on nose <output id="oHeight"></output><input id="height" type="range" min="-12" max="12" step="1" value="0"></label>
+    <label class="row">Distance from face <output id="oDepth"></output><input id="depth" type="range" min="-6" max="14" step="1" value="0"></label>
+    <label class="row">Lens tint <output id="oTint"></output><input id="tint" type="range" min="0" max="100" step="1"></label>
+  </section>
+  <label class="row">Pinch sensitivity <output id="oPinch"></output><input id="pinch" type="range" min="70" max="140" step="5" value="100"></label>
+  <button id="remove">Remove this pair</button>
+  <div class="actions">
+    <button id="save" disabled>Save picture</button>
+    <button id="switch" disabled>Change source</button>
+  </div>
+</aside>
+<input id="faceFile" type="file" accept="image/*" hidden>
+<script>
+  if (location.protocol === 'file:') { // modules and the camera need a web address
+    document.getElementById('camera').textContent = 'Open through the local server';
+    const e = document.getElementById('error'); e.hidden = false; e.textContent = 'This page cannot run as a file. Double-click start.command in this folder instead.';
+  }
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

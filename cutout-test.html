@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cutout test</title>
+<style>
+  body { font: 13px/1.4 system-ui; margin: 12px; background: #fff; color: #111; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 10px; }
+  .case { border: 2px solid #2a8a4a; padding: 6px; border-radius: 6px; }
+  .case.bad { border-color: #c22; }
+  .pics { display: flex; gap: 6px; align-items: center; }
+  .pics canvas { width: calc(50% - 3px); border: 1px solid #ddd; }
+  .bad .why { color: #c22; font-weight: 600; }
+</style>
+<div id="sum">Running...</div>
+<div id="grid"></div>
+<script type="module">
+// "frame lost" and "extra" compare the cutout with the known drawing: share of the frame area missing, and of wrong solid area added.
+const only = new URLSearchParams(location.search).get('only');
+const { prepareGlasses, sampleFrames } = await import('./glasses.js?v=' + Date.now());
+const W = 1200, H = 800;
+const canvas = (w = W, h = H) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const layer = fn => { const c = canvas(), g = c.getContext('2d'); g.lineJoin = g.lineCap = 'round'; if (fn) fn(g); return c; };
+const both = fn => g => { fn(g); g.save(); g.translate(W, 0); g.scale(-1, 1); fn(g); g.restore(); };
+
+// Lens outlines for the left side; the right side is mirrored.
+const square = g => { g.beginPath(); g.moveTo(215, 290); g.quadraticCurveTo(380, 262, 535, 292); g.bezierCurveTo(552, 400, 520, 480, 480, 500); g.quadraticCurveTo(370, 535, 275, 502); g.bezierCurveTo(225, 470, 205, 380, 215, 290); g.closePath(); };
+const round = g => { g.beginPath(); g.ellipse(370, 400, 145, 135, 0, 0, 7); g.closePath(); };
+const pilot = g => { g.beginPath(); g.moveTo(205, 300); g.bezierCurveTo(300, 268, 440, 268, 530, 300); g.bezierCurveTo(555, 400, 500, 520, 390, 540); g.bezierCurveTo(260, 545, 200, 420, 205, 300); g.closePath(); };
+
+const rim = (shape, col, lw, hi) => g => {
+  both(g => {
+    g.strokeStyle = col; g.lineWidth = lw; shape(g); g.stroke();
+    g.lineWidth = lw * 1.2; g.beginPath(); g.moveTo(shape === round ? 258 : 222, 318); g.lineTo(165, 306); g.stroke();
+    if (hi) { g.strokeStyle = hi; g.lineWidth = Math.max(1.5, lw * 0.16); g.save(); g.translate(-lw * .12, -lw * .2); shape(g); g.stroke(); g.restore(); }
+  })(g);
+  g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); g.moveTo(520, 352); g.quadraticCurveTo(600, 306, 680, 352); g.stroke();
+};
+const pads = both(g => { g.strokeStyle = '#b9975a'; g.lineWidth = 3; g.beginPath(); g.moveTo(512, 380); g.quadraticCurveTo(540, 385, 541, 410); g.stroke(); g.fillStyle = 'rgba(214,206,190,.9)'; g.beginPath(); g.ellipse(543, 425, 8, 20, .25, 0, 7); g.fill(); });
+const fillLens = (shape, stops) => both(g => { const t = g.createLinearGradient(0, 270, 0, 530); stops.forEach((s, i) => t.addColorStop(i / (stops.length - 1), s)); g.fillStyle = t; shape(g); g.fill(); });
+const glare = (shape, a) => both(g => { g.save(); shape(g); g.clip(); g.filter = 'blur(3px)'; g.fillStyle = `rgba(255,255,255,${a})`; for (const [x, w] of [[300, 46], [372, 18]]) { g.beginPath(); g.moveTo(x + 70, 240); g.lineTo(x + 70 + w, 240); g.lineTo(x - 60 + w, 560); g.lineTo(x - 60, 560); g.fill(); } g.restore(); });
+const clearLens = shape => fillLens(shape, ['rgba(205,220,225,.13)', 'rgba(225,235,238,.08)']);
+const arms = both(g => { g.strokeStyle = '#24211f'; g.lineWidth = 20; g.beginPath(); g.moveTo(214, 322); g.lineTo(330, 352); g.stroke(); g.lineWidth = 15; g.lineTo(408, 408); g.stroke(); });
+const floor = g => { g.filter = 'blur(20px)'; g.fillStyle = 'rgba(40,40,46,.5)'; g.beginPath(); g.ellipse(600, 545, 390, 24, 0, 0, 7); g.fill(); g.filter = 'none'; };
+const logo = g => { g.fillStyle = '#111'; g.font = '700 74px Georgia'; g.textAlign = 'center'; g.fillText('LUNETTE & CO', 600, 690); g.font = '28px Helvetica'; g.fillText('Model 2041   52-18-145   Matte black', 600, 740); g.fillStyle = '#c22'; g.fillRect(40, 40, 130, 60); };
+const white = g => { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); };
+const greyGradient = g => { const t = g.createRadialGradient(600, 330, 60, 600, 400, 800); t.addColorStop(0, '#f4f4f5'); t.addColorStop(1, '#bfc1c5'); g.fillStyle = t; g.fillRect(0, 0, W, H); };
+const clearFrame = g => {
+  rim(square, '#c3c9cc', 34)(g); // edges
+  rim(square, '#eceff0', 27)(g); // see-through body
+};
+const semi = g => {
+  both(g => { g.strokeStyle = '#c4cbce'; g.lineWidth = 2.5; square(g); g.stroke(); // bare lens edge
+    g.strokeStyle = '#1d1e21'; g.lineWidth = 18; g.beginPath(); g.moveTo(213, 345); g.quadraticCurveTo(210, 315, 215, 290); g.quadraticCurveTo(380, 262, 535, 292); g.quadraticCurveTo(542, 320, 540, 345); g.stroke();
+    g.beginPath(); g.moveTo(215, 306); g.lineTo(165, 300); g.stroke(); })(g);
+  g.strokeStyle = '#8d9095'; g.lineWidth = 9; g.beginPath(); g.moveTo(536, 340); g.quadraticCurveTo(600, 300, 664, 340); g.stroke();
+};
+const doubleBridge = g => { rim(pilot, '#b98f3f', 9, '#ecd594')(g); g.strokeStyle = '#b98f3f'; g.lineWidth = 9; g.beginPath(); g.moveTo(480, 284); g.quadraticCurveTo(600, 262, 720, 284); g.stroke(); };
+// 3/4 view: squeeze the far side and show the near arm.
+const angled = src => { const c = canvas(), g = c.getContext('2d'); for (let x = 0; x < W; x++) { const u = x / W, s = 1 - .42 * u, X = 120 + 1000 * (u - .21 * u * u) / .79 * .86; g.drawImage(src, x, 0, 1, H, X, 400 - 400 * s, 2, H * s); } return c; };
+
+const cases = [
+  { name: 'Thick black frame on white', kind: 'clear', lens: clearLens(square), frame: rim(square, '#15161a', 34, '#6d7078') },
+  { name: 'Thin gold wire on white', kind: 'clear', lens: clearLens(round), frame: g => { rim(round, '#b58a3c', 7, '#f3dfa6')(g); pads(g); } },
+  { name: 'Clear acetate on white', kind: 'clear', lens: clearLens(square), frame: clearFrame, maxLost: 60 }, // about half see-through is the right answer here
+  { name: 'Black sunglasses, black lenses', kind: 'tinted', lens: fillLens(square, ['#121316', '#1b1c20']), frame: rim(square, '#141518', 34) },
+  { name: 'Brown gradient lenses', kind: 'tinted', lens: fillLens(square, ['#4a2c18', '#a37850', '#e6cfb4']), frame: rim(square, '#2b1a12', 26, '#7a5a44') },
+  { name: 'Soft floor shadow', kind: 'clear', under: floor, lens: clearLens(square), frame: rim(square, '#15161a', 30, '#6d7078') },
+  { name: 'Light grey gradient backdrop', kind: 'clear', bg: greyGradient, lens: clearLens(round), frame: rim(round, '#3b2a20', 22) },
+  { name: 'Brand logo and text', kind: 'clear', under: logo, lens: clearLens(square), frame: rim(square, '#15161a', 26) },
+  { name: 'Arms visible through lenses', kind: 'clear', under: arms, lens: clearLens(square), frame: rim(square, '#24211f', 26) },
+  { name: 'Glare streaks on lenses', kind: 'tinted', lens: g => { fillLens(square, ['#23272b', '#3c4349'])(g); glare(square, .95)(g); }, frame: rim(square, '#0c0c0e', 28, '#55585f') },
+  { name: 'Aviator double bridge', kind: 'tinted', lens: fillLens(pilot, ['#2c3a33', '#6d7a6a']), frame: doubleBridge },
+  { name: 'Semi-rimless', kind: 'clear', lens: clearLens(square), frame: semi },
+  { name: 'Transparent PNG', kind: 'clear', png: true, lens: clearLens(round), frame: rim(round, '#7b1e2c', 24, '#c9707c') },
+  { name: '3/4 angled view', warn: /front view/i, kind: 'clear', warp: true, lens: clearLens(square), frame: rim(square, '#15161a', 30, '#6d7078') },
+  { name: 'Blank picture', throws: true },
+  // Extra checks beyond the asked list.
+  { name: 'Extra: clear aviator, gap in bridge stays open', kind: 'clear', lens: clearLens(pilot), frame: doubleBridge },
+  { name: 'Extra: sunglasses on shadow and grey', kind: 'tinted', bg: greyGradient, under: floor, lens: fillLens(round, ['#20242c', '#565d6b']), frame: rim(round, '#101114', 24, '#70747d') },
+  { name: 'Extra: tight crop, frame near edges', kind: 'clear', crop: [150, 250, 900, 290], lens: clearLens(square), frame: rim(square, '#5b3018', 30, '#a8703f') },
+  { name: 'Extra: camera grain and shadow', kind: 'clear', under: floor, grain: 9, lens: clearLens(square), frame: rim(square, '#1d2c4a', 26, '#5f7399') },
+  { name: 'Extra: white frame on white', kind: 'clear', lens: clearLens(square), frame: g => { rim(square, '#dcdcda', 30)(g); rim(square, '#f7f7f5', 26)(g); } },
+  { name: 'Extra: tortoise sunglasses on beige', kind: 'tinted', bg: g => { g.fillStyle = '#e9dcc9'; g.fillRect(0, 0, W, H); }, under: floor, lens: fillLens(square, ['#3b3a2c', '#7c7a58']), frame: g => { rim(square, '#5b3018', 36)(g); g.globalCompositeOperation = 'source-atop'; let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647; g.globalAlpha = .55; for (let i = 0; i < 700; i++) { g.fillStyle = ['#2a140a', '#a8642a', '#c98a45', '#3a1c0d'][i % 4]; g.beginPath(); g.ellipse(rnd() * W, 200 + rnd() * 400, 6 + rnd() * 20, 4 + rnd() * 10, rnd() * 3, 0, 7); g.fill(); } } },
+  ...sampleFrames().map((s, i) => ({ name: 'Built-in: ' + s.name, image: s.image, kind: i === 2 ? 'tinted' : 'clear' })),
+];
+
+const jpeg = async (c, type = 'image/jpeg') => { const i = new Image(); i.src = c.toDataURL(type, .82); await i.decode(); return i; };
+const bounds = c => { const g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data; let a = 1e9, b = 1e9, e = 0, f = 0; for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 128) { a = Math.min(a, x); e = Math.max(e, x); b = Math.min(b, y); f = Math.max(f, y); } return [a, b, e - a + 1, f - b + 1]; };
+const skin = (g, w, h) => { const t = g.createLinearGradient(0, 0, w, h); t.addColorStop(0, '#e2b08e'); t.addColorStop(1, '#b97f5e'); g.fillStyle = t; g.fillRect(0, 0, w, h); };
+
+window.results = [];
+for (const t of cases) {
+  if (only && !t.name.toLowerCase().includes(only.toLowerCase())) continue;
+  let input, truth, cutLens;
+  if (t.image) input = t.image;
+  else {
+    let frame = layer(t.frame), lens = layer(t.lens);
+    if (t.warp) { frame = angled(frame); lens = angled(lens); }
+    const photo = layer(g => { if (!t.png) (t.bg || white)(g); if (t.under) t.under(g); g.drawImage(lens, 0, 0); g.drawImage(frame, 0, 0); });
+    if (t.grain) { const g = photo.getContext('2d'), d = g.getImageData(0, 0, W, H); let r = 11; for (let i = 0; i < d.data.length; i += 4) { r = r * 16807 % 2147483647; const v = (r / 2147483647 - .5) * 2 * t.grain; for (let c = 0; c < 3; c++) d.data[i + c] = d.data[i + c] * .95 + v; } g.putImageData(d, 0, 0); }
+    let out = photo; const cut = c => { const o = canvas(t.crop[2], t.crop[3]); o.getContext('2d').drawImage(c, -t.crop[0], -t.crop[1]); return o; };
+    if (t.crop) { out = cut(photo); frame = cut(frame); lens = cut(lens); }
+    truth = frame; cutLens = lens;
+    input = await jpeg(out, t.png ? 'image/png' : undefined);
+  }
+  let r, err = '', ms = performance.now();
+  try { r = prepareGlasses(input); if (r.frame) r.frame.getContext('2d').getImageData(0, 0, 1, 1); } catch (e) { err = e.message; }
+  ms = Math.round(performance.now() - ms);
+  const why = []; let lost = null, extra = null, lensHit = null;
+  const box = document.createElement('div'), pics = document.createElement('div'); pics.className = 'pics';
+  const iw = input.naturalWidth || input.width, ih = input.naturalHeight || input.height, a = canvas(iw, ih); a.getContext('2d').drawImage(input, 0, 0); pics.append(a);
+  if (t.throws ? !err : err) why.push(err ? 'threw' : 'did not throw');
+  if (r) {
+    const w = r.frame.width, h = r.frame.height, m = 30, b = canvas(w + m * 2, h + m * 2), g = b.getContext('2d');
+    skin(g, b.width, b.height);
+    if (r.kind !== 'none') { g.globalAlpha = r.kind === 'tinted' ? .88 : .1; g.drawImage(r.lens, m, m); g.globalAlpha = 1; }
+    g.drawImage(r.frame, m, m); pics.append(b);
+    if (t.kind && r.kind !== t.kind) why.push(`kind should be ${t.kind}`);
+    if (t.warn ? !r.warnings.some(x => t.warn.test(x)) : r.warnings.some(x => /front view/i.test(x))) why.push(t.warn ? 'no angle warning' : 'false angle warning');
+    if (truth) {
+      const all = canvas(truth.width, truth.height); all.getContext('2d').drawImage(truth, 0, 0);
+      const bb = bounds(all), fit = src => { const c = canvas(w, h), g = c.getContext('2d'); g.drawImage(src, ...bb, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
+      const T = fit(truth), L = fit(cutLens), F = r.frame.getContext('2d').getImageData(0, 0, w, h).data, K = r.lens.getContext('2d').getImageData(0, 0, w, h).data;
+      let n = 0, miss = 0, more = 0, ln = 0, lh = 0;
+      for (let i = 3; i < T.length; i += 4) { n += T[i]; const d = F[i] - T[i]; if (d < 0) miss -= d; else if (!(L[i] > 5 && T[i] < 5) || t.kind !== 'tinted') more += d; if (L[i] > 5 && T[i] < 5) { ln++; if (K[i] > 128) lh++; } }
+      lost = Math.round(miss / n * 100); extra = Math.round(more / n * 100); lensHit = Math.round(lh / ln * 100);
+      if (lost > (t.maxLost || 15)) why.push('frame lost'); if (extra > 15) why.push('extra solid area'); if (lensHit < 85) why.push('lens area missed');
+    }
+  }
+  if (ms > 400) why.push('slow');
+  const rec = { name: t.name, ok: !why.length, why: why.join(', '), kind: r?.kind, lost, extra, lensHit, lensY: r && +r.lensY.toFixed(2), hingeY: r && +r.hingeY.toFixed(2), arm: r?.armColor.join(), warnings: r?.warnings, err, ms };
+  window.results.push(rec);
+  box.className = 'case' + (rec.ok ? '' : ' bad');
+  const line = (s, c) => { const p = document.createElement('div'); p.textContent = s; if (c) p.className = c; box.append(p); };
+  line(`${rec.ok ? 'PASS' : 'FAIL'}  ${t.name}`, 'why'); box.append(pics);
+  if (r) line(`${r.kind}, ${ms} ms, frame lost ${lost}%, extra ${extra}%, lens found ${lensHit}%, lensY ${rec.lensY}, hingeY ${rec.hingeY}, arm ${rec.arm}`);
+  if (why.length) line(rec.why, 'why'); if (err) line('Error: ' + err); if (r?.warnings.length) line('Warnings: ' + r.warnings.join(' '));
+  document.getElementById('grid').append(box);
+  await new Promise(f => setTimeout(f));
+}
+document.getElementById('sum').textContent = `Done: ${results.filter(r => r.ok).length} of ${results.length} pass`;
+window.done = true;
+</script>

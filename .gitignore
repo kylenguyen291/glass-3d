@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+# Product photos belong to their brands: keep them local
+samples/
