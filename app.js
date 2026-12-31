@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FaceLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs';
+import { FaceLandmarker, FilesetResolver, ImageSegmenter } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs';
+import { HairStudio, STYLES, COLORS, drawThumbnails } from './hair.js';
 import { prepareGlasses, prepareArm, sampleFrames } from './glasses.js';
 
 const $ = id => document.getElementById(id);
@@ -46,6 +47,8 @@ const armGeo = new THREE.BoxGeometry(1, 1, 1);
   const p = armGeo.attributes.position, uv = armGeo.attributes.uv;
   for (let i = 0; i < p.count; i++) uv.setXY(i, p.getZ(i), 0.5);
 }
+
+const hair = new HairStudio(world, head, faceGeo, skull);
 
 // The shop table: a counter across the bottom of the picture.
 // It sits high enough that your palm stays in the picture when you reach for a pair.
@@ -99,9 +102,10 @@ class Smooth {
 }
 const sPos = [0, 1, 2].map(i => new Smooth(i === 2 ? 0.8 : 2, 0.6));
 const sFace = Array.from({ length: 7 }, () => new Smooth(0.6, 0.1)); // eye height, then each ear x/y/z
+const sBrow = new Smooth(0.6, 0.1);
 const quat = new THREE.Quaternion(); let quatReady = false;
 function resetTracking() {
-  [...sPos, ...sFace].forEach(s => s.reset()); quatReady = false;
+  [...sPos, ...sFace, sBrow].forEach(s => s.reset()); quatReady = false;
   irisSamples = []; faceWidths = []; unit = 1;
 }
 
@@ -288,6 +292,8 @@ function track(result, dt) {
   skull.scale.set(Math.abs(halfFace) * 0.93, 10, 7.5);
   skull.position.set(midX, eyeY + 0.5, earZ - 2);
   fit.eyeY = eyeY; fit.ears = ears;
+  fit.half = Math.abs(halfFace); fit.midX = midX; fit.brow = sBrow.next(toHead(10).y, dt);
+  fit.face = { x: lm[BRIDGE].x * feed.width, y: lm[BRIDGE].y * feed.height, width: fit.half * 2 / span * feed.width };
   world.visible = true;
 }
 
@@ -401,7 +407,7 @@ const capsules = (n, order) => Array.from({ length: n }, () => { const m = new T
 const fingers = capsules(4, 38);
 // [from, to, radius in cm] for the whole hand, so your real hand shows in front of the table.
 const BONES = [[1, 2, 1.3], [2, 3, 1.1], [3, 4, 1], ...[5, 9, 13, 17].flatMap(b => [[0, b, 1.7], [b, b + 1, 1], [b + 1, b + 2, 0.95], [b + 2, b + 3, 0.9]]), [5, 9, 1.3], [9, 13, 1.3], [13, 17, 1.3], [0, 1, 1.6]];
-const handShapes = capsules(BONES.length * 2, ANY_FRONT), handOverFace = capsules(BONES.length * 2, 1); // table layer, face layer
+const handShapes = capsules(BONES.length * 2, ANY_FRONT), handOverFace = capsules(BONES.length * 2, 0.1); // table layer, face layer
 function layBone(mesh, a, b, d, cm) {
   toScene(a.x, a.y, d, v1); toScene(b.x, b.y, d, v2);
   mesh.position.copy(v1).add(v2).multiplyScalar(0.5);
@@ -477,7 +483,7 @@ function applyLook() {
   }
 }
 
-let prev = performance.now(), readoutTick = 0, handErrors = 0;
+let prev = performance.now(), readoutTick = 0, handErrors = 0, hairErrors = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   if (!source || !landmarker) return;
@@ -504,6 +510,8 @@ function loop(now) {
   interact([...seen, mouse], dt);
   mouse.justPinched = mouse.justReleased = false;
   applyLook();
+  try { hair.update(feed, world.visible, fit.face, fit, light, stamp); hairErrors = 0; }
+  catch (e) { console.error(e); if (++hairErrors > 10) { hair.setStyle(null); hair.show(false); markHair(); hairNote('The haircut stopped working. Reload the page to try again.'); } }
   renderer.render(scene, camera);
   if (readoutTick++ % 20 === 0) showFit();
 }
@@ -543,7 +551,7 @@ $('camera').onclick = async () => {
     s.getVideoTracks()[0].addEventListener('ended', () => { if (stream === s) { $('switch').click(); fail('The camera was disconnected. Reconnect it, then turn it on again.'); } });
   } catch (e) {
     s?.getTracks().forEach(t => t.stop());
-    fail(e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow the camera for this page in your browser, then try again.'
+    fail(e.name === 'NotAllowedError' ? 'Camera access is blocked. Open this page in Chrome and allow the camera, then try again.'
       : e.name === 'NotFoundError' ? 'No camera was found. You can use a photo instead.' : 'The camera could not start. Close other apps using it, then try again.');
   } finally { $('camera').disabled = $('pickPhoto').disabled = false; }
 };
@@ -607,8 +615,43 @@ $('save').onclick = () => {
   const c = document.createElement('canvas'); c.width = view.width; c.height = view.height;
   const g = c.getContext('2d'); if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(view, 0, 0);
-  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'glasses-try-on.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'glass-3d-look.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
 };
+
+// ---------- haircuts ----------
+let vision = null, hairLoading = null;
+function hairNote(t) { $('hairNote').textContent = t; $('hairNote').hidden = !t; }
+function markHair() { document.querySelectorAll('#cuts button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === (hair.style?.id ?? ''))); $('flip').disabled = !hair.style?.parting || hair.style.parting === 0.5; }
+async function pickCut(id) {
+  hair.setStyle(id || null); markHair();
+  if (!id || hair.segmenter) return;
+  hairNote('Loading hair detection (16 MB, first time only)…');
+  try { hairLoading ??= hair.load(vision, ImageSegmenter); await hairLoading; hairNote(''); }
+  catch (e) { console.error(e); hairLoading = null; hairNote('Hair detection did not load, so your own hair stays visible under the cut. Check your connection and pick the cut again.'); }
+}
+{
+  let pictures = {}; try { pictures = drawThumbnails(); } catch (e) { console.warn(e); }
+  for (const s of [{ id: '', name: 'My own hair', vi: 'Tóc của bạn' }, ...STYLES]) {
+    const b = document.createElement('button'), name = document.createElement('span'), vi = document.createElement('small');
+    b.dataset.id = s.id; b.disabled = true; name.textContent = s.name; vi.textContent = s.vi; vi.lang = 'vi';
+    if (pictures[s.id]) b.append(pictures[s.id]);
+    b.append(name); if (s.vi !== s.name) b.append(vi);
+    b.onclick = () => pickCut(s.id); $('cuts').append(b);
+  }
+  for (const c of COLORS) {
+    const b = document.createElement('button'); b.title = c.name; b.setAttribute('aria-label', c.name); b.setAttribute('aria-pressed', c.id === 'own');
+    if (c.rgb) b.style.background = `rgb(${c.rgb})`; else b.textContent = 'Mine';
+    b.onclick = () => { hair.set({ color: c.id }); $('oColor').textContent = c.name; for (const o of $('colors').children) o.setAttribute('aria-pressed', o === b); };
+    $('colors').append(b);
+  }
+  const bind = (id, out, key, scale, unit) => { const f = () => { hair.set({ [key]: $(id).value / scale }); $(out).textContent = (unit === ' mm' && $(id).value > 0 ? '+' : '') + $(id).value + unit; }; $(id).oninput = f; f(); };
+  bind('hairLength', 'oLength', 'length', 100, '%'); bind('hairVolume', 'oVolume', 'volume', 100, '%'); bind('hairline', 'oHairline', 'hairline', 1, ' mm');
+  $('flip').onclick = () => hair.set({ flip: !hair.options.flip });
+  markHair();
+  for (const [tab, panel] of [['tabGlasses', 'panelGlasses'], ['tabHair', 'panelHair']]) $(tab).onclick = () => {
+    for (const [t, p] of [['tabGlasses', 'panelGlasses'], ['tabHair', 'panelHair']]) { $(t).setAttribute('aria-pressed', t === tab); $(p).hidden = p !== panel; }
+  };
+}
 
 // ---------- start ----------
 for (const s of sampleFrames()) addGlasses(s.image, s.name, s.width);
@@ -627,6 +670,7 @@ activate(catalog[0]);
 requestAnimationFrame(loop);
 try {
   const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm');
+  vision = files;
   const make = delegate => FaceLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate },
     runningMode: 'VIDEO', numFaces: 1, outputFacialTransformationMatrixes: true,
@@ -640,10 +684,11 @@ try {
   }
   catch (e) { console.error(e); note('Hand tracking did not load. You can still drag glasses with the mouse.'); }
   $('camera').disabled = $('pickPhoto').disabled = false; $('camera').textContent = 'Turn on camera';
+  for (const b of $('cuts').children) b.disabled = false;
 } catch (e) {
   console.error(e);
   $('camera').textContent = 'Face tracking did not load';
   fail('Check your internet connection, then reload the page.');
 }
 
-window.tryOn = { catalog, grips, head, world, fit, interact, get hands() { return hands; } }; // handy in the console
+window.tryOn = { catalog, hair, pickCut, grips, head, world, fit, interact, get hands() { return hands; } }; // handy in the console

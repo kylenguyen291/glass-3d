@@ -31,3 +31,10 @@ DITA Flight 006: 147 mm wide, 52/22-144 (from DITA's product page). Photos stay 
 
 ## Run and test
 Double-click `start.command`. Tests: `node --test hands.test.mjs`, and open `/cutout-test.html`.
+
+## Haircuts (added 2026-12-31)
+
+- Hair tab: Mohican, quiff, undercut, side part 4:6 and 3:7, middle part 5:5, with Vietnamese names; colour, length, volume, hairline and part side.
+- Own hair is found by a segmentation model every third frame and painted over; the cut is 3D strands on a head shape (`hair.js`).
+- Checked on one stock photo, upright and tilted, with glasses. Not yet checked: live camera, turned heads, long hair, frame rate with the page in front.
+- Known weak spot: blur where wide hair is hidden on a busy background.
